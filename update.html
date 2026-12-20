@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="billing-updater" content="38"><title>Soumik Billing | Update to V38</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:20px;background:#edf3f8;color:#102a43;font:16px system-ui,sans-serif}main{background:white;border:1px solid #cbdbe7;border-radius:16px;width:min(100%,480px);padding:24px;box-shadow:0 12px 35px #102a4317}h1{font-size:23px;margin:0 0 12px}p{line-height:1.55}button,a{display:block;text-align:center;width:100%;font:inherit;font-weight:700;padding:13px 18px;margin:12px 0;border:0;border-radius:8px;text-decoration:none;cursor:pointer}button{background:#0759b8;color:white}button:disabled{opacity:.5;cursor:wait}a{background:#e8f1fa;color:#0759b8}#status{background:#eef5fa;padding:12px;border-radius:8px;white-space:pre-line;overflow-wrap:anywhere;min-height:65px}small{color:#51697c;display:block;line-height:1.5} [hidden]{display:none!important}
+</style></head><body><main><h1>Soumik Billing V38 update</h1><p>Install the latest website version, then open the billing app. Saved invoices, login data and offline drafts will not be deleted.</p><button id="install" type="button">Verify &amp; install update</button><p id="status" role="status" aria-live="polite">Ready to check the deployed files.</p><a id="open" hidden href="./index.html?release=38">Open updated billing website</a><small>If the deployed files are still old, replace index.html and sw.js together, wait for hosting to publish, and retry.</small></main>
+<script>
+'use strict';
+const TARGET=38,$=id=>document.getElementById(id),status=s=>$('status').textContent=s;
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function checkWorker(worker){
+ return new Promise(resolve=>{
+  if(!worker)return resolve(null);
+  const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();resolve(null)},700);
+  channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data)};
+  try{worker.postMessage({kind:'BILLING_SHELL_STATUS'},[channel.port2])}catch(e){clearTimeout(timer);channel.port1.close();resolve(null);}
+ });
+}
+async function freshText(name){
+ const url=new URL(name,location.href);url.searchParams.set('billing-update-check',String(Date.now()));
+ const response=await fetch(url,{cache:'no-store'});
+ if(!response.ok)throw Error(name+' could not be loaded (HTTP '+response.status+').');
+ return response.text();
+}
+$('install').onclick=async()=>{
+ $('install').disabled=true;$('open').hidden=true;
+ try{
+  status('Checking the published index.html and sw.js…');
+  const [html,sw]=await Promise.all([freshText('./index.html'),freshText('./sw.js')]);
+  const htmlVersion=Number(html.match(/<meta\s+name="billing-version"\s+content="(\d+)"/i)?.[1]||0);
+  const workerVersion=Number(sw.match(/const VERSION=(\d+)/)?.[1]||0);
+  if(htmlVersion<TARGET||workerVersion<TARGET)throw Error('Published files are not both V38 or newer. HTML: V'+htmlVersion+'; worker: V'+workerVersion+'. Upload both files and wait for the deployment.');
+  if(!navigator.serviceWorker||!window.isSecureContext){
+   status('Published HTML V'+htmlVersion+' verified. Offline caches are not supported in this browser.');$('open').hidden=false;return;
+  }
+  status('New files verified. Installing the offline website shell…');
+  const registration=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});
+  try{await registration.update()}catch(e){/* active worker is checked below */}
+  const deadline=Date.now()+25000;
+  while(Date.now()<deadline){
+   const active=registration.active;
+   const version=await checkWorker(active);
+   if(version?.ready&&version.billingVersion===htmlVersion&&version.workerVersion>=TARGET){
+    status('Website V'+htmlVersion+' verified and ready. Your saved data is unchanged.');$('open').hidden=false;return;
+   }
+   await pause(350);
+  }
+  throw Error('New worker not active yet. Close other billing tabs, reopen this update page and retry. Do not clear site data.');
+ }catch(error){status('Update not confirmed: '+error.message);}
+ finally{$('install').disabled=false;}
+};
+</script></body></html>
